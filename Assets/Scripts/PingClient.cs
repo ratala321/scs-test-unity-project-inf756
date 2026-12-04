@@ -67,6 +67,8 @@ public class PingClient : MonoBehaviour
                     JToken token = JToken.Parse(jsonText);
                     ServerTickResponse tickResponse = token.ToObject<ServerTickResponse>();
                     _tickQueue.Enqueue(tickResponse);
+                    // TODO CFE-2: make a simple "listener", that tries to dequeue, and just debug.log the ServerTickResponse.
+                    //      The ServerTickResponse should come from the .cpp server
                     Debug.Log($"Received JSON payload ({msg.Payload.Length} bytes): {jsonText}");
                     break;
                 default:
