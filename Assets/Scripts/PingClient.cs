@@ -1,8 +1,10 @@
 using Assets.Scripts.Server;
 using Assets.Scripts.Server.Gameplay;
 using Assets.Scripts.Server.Gameplay.Mouse;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
@@ -19,6 +21,7 @@ public class PingClient : MonoBehaviour
     private TcpClient _client;
     private NetworkStream _stream;
     private CancellationTokenSource _cancelTokenSrc;
+    private readonly ConcurrentQueue<(RpcMessageType Type, byte[] Payload)> _incomingQueue = new();
 
     async void Start()
     {
@@ -26,11 +29,43 @@ public class PingClient : MonoBehaviour
         try
         {
             await ConnectAsync(_cancelTokenSrc.Token);
+            _ = Task.Run(() => ReceiveLoopAsync(_cancelTokenSrc.Token), _cancelTokenSrc.Token);
             await SendPingAsync(_cancelTokenSrc.Token);
         }
         catch (Exception ex)
         {
+            _cancelTokenSrc.Dispose();
+            _cancelTokenSrc= null;
             Debug.LogError($"TCP error: {ex.Message}");
+        }
+    }
+
+    private void Update()
+    {
+        while (_incomingQueue.TryDequeue(out var msg))
+        {
+            switch (msg.Type)
+            {
+                case RpcMessageType.Ping:
+                    Debug.Log("Received RPC response: Ping (1)");
+                    break;
+                case RpcMessageType.StartSimulation:
+                    Debug.Log("TODO handle start sim response");
+                    break;
+                case RpcMessageType.IdSync:
+                    Debug.Log("TODO handle id sync response");
+                    break;
+                case RpcMessageType.Json:
+                    string jsonText = Encoding.UTF8.GetString(msg.Payload);
+                    JToken token = JToken.Parse(jsonText);
+                    // TODO switch case
+                    // token.ToObject<MouseServer>();
+                    Debug.Log($"Received JSON payload ({msg.Payload.Length} bytes): {jsonText}");
+                    break;
+                default:
+                    Debug.Log($"Received RPC message: {msg.Type} ({(ushort)msg.Type})");
+                    break;
+            }
         }
     }
 
@@ -69,6 +104,20 @@ public class PingClient : MonoBehaviour
         Debug.Log($"Connected to {host}:{port}");
     }
 
+    private async Task ReceiveLoopAsync(CancellationToken ct)
+    {
+        byte[] headerBuf = new byte[sizeof(ushort)];
+
+        while (!ct.IsCancellationRequested && _stream != null && _client?.Connected == true)
+        {
+            RpcMessageType msgType = await ReadMessageType(headerBuf, ct).ConfigureAwait(false);
+
+            byte[] payload = await ReadBodyForMessageAsync(msgType, ct).ConfigureAwait(false);
+
+            _incomingQueue.Enqueue((msgType, payload));
+        }
+    }
+
     public async Task SendPingAsync(CancellationToken ct)
     {
         if (_stream == null || _client == null || !_client.Connected)
@@ -101,6 +150,61 @@ public class PingClient : MonoBehaviour
         short netResponseType = BitConverter.ToInt16(responseHeader, 0);
         ushort responseType = unchecked((ushort)IPAddress.NetworkToHostOrder(netResponseType));
         Debug.Log($"Received RPC response: {(RpcMessageType)responseType} ({responseType})");
+    }
+
+    private async Task<RpcMessageType> ReadMessageType(byte[] headerBuf, CancellationToken ct)
+    {
+        await ReadExactAsync(headerBuf, ct).ConfigureAwait(false);
+
+        short netType = BitConverter.ToInt16(headerBuf, 0);
+        var msgType = (RpcMessageType)unchecked((ushort)IPAddress.NetworkToHostOrder(netType));
+
+        return msgType;
+    }
+
+    private async Task<byte[]> ReadBodyForMessageAsync(RpcMessageType msgType, CancellationToken ct)
+    {
+        switch (msgType)
+        {
+            case RpcMessageType.Ping:
+                return Array.Empty<byte>();
+
+            case RpcMessageType.Json:
+                // Read 4-byte length prefix in network byte order (htonl / ntohl equivalent)
+                byte[] lengthBuf = new byte[sizeof(int)];
+                await ReadExactAsync(lengthBuf, ct).ConfigureAwait(false);
+
+                int netLength = BitConverter.ToInt32(lengthBuf, 0);
+                int payloadLength = IPAddress.NetworkToHostOrder(netLength);
+
+                if (payloadLength < 0)
+                    throw new InvalidOperationException($"Invalid negative JSON payload length: {payloadLength}");
+
+                if (payloadLength == 0)
+                    return Array.Empty<byte>();
+
+                byte[] payloadBuf = new byte[payloadLength];
+                await ReadExactAsync(payloadBuf, ct).ConfigureAwait(false);
+                return payloadBuf;
+
+            default:
+                throw new NotSupportedException($"Unhandled RPC message type: {msgType} ({(ushort)msgType})");
+        }
+    }
+
+    private async Task ReadExactAsync(byte[] buffer, CancellationToken ct)
+    {
+        int totalRead = 0;
+        while (totalRead < buffer.Length)
+        {
+            int read = await _stream.ReadAsync(buffer, totalRead, buffer.Length - totalRead, ct)
+                .ConfigureAwait(false);
+
+            if (read == 0)
+                throw new SocketException((int)SocketError.ConnectionReset);
+
+            totalRead += read;
+        }
     }
 
     private void Cleanup()
