@@ -11,6 +11,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using TMPro.EditorUtilities;
 using UnityEngine;
 
 public class PingClient : MonoBehaviour
@@ -34,8 +35,6 @@ public class PingClient : MonoBehaviour
         }
         catch (Exception ex)
         {
-            _cancelTokenSrc.Dispose();
-            _cancelTokenSrc= null;
             Debug.LogError($"TCP error: {ex.Message}");
         }
     }
@@ -129,27 +128,6 @@ public class PingClient : MonoBehaviour
 
         await _stream.WriteAsync(pingHeader, 0, pingHeader.Length, ct);
         await _stream.FlushAsync(ct);
-
-        byte[] responseHeader = new byte[sizeof(RpcMessageType)];
-        int totalRead = 0;
-        while (totalRead < responseHeader.Length)
-        {
-            int read = await _stream.ReadAsync(
-                responseHeader,
-                totalRead,
-                responseHeader.Length - totalRead,
-                ct);
-
-            if (read == 0)
-                throw new SocketException((int)SocketError.ConnectionReset);
-
-            totalRead += read;
-        }
-
-        // Equivalent to ntohs(...)
-        short netResponseType = BitConverter.ToInt16(responseHeader, 0);
-        ushort responseType = unchecked((ushort)IPAddress.NetworkToHostOrder(netResponseType));
-        Debug.Log($"Received RPC response: {(RpcMessageType)responseType} ({responseType})");
     }
 
     private async Task<RpcMessageType> ReadMessageType(byte[] headerBuf, CancellationToken ct)
@@ -166,9 +144,14 @@ public class PingClient : MonoBehaviour
     {
         switch (msgType)
         {
+            case RpcMessageType.IdSync:
+                byte[] buffer = new byte[sizeof(int)];
+                await ReadExactAsync(buffer, ct).ConfigureAwait(false);
+                return buffer;
             case RpcMessageType.Ping:
                 return Array.Empty<byte>();
-
+            case RpcMessageType.StartSimulation:
+                return Array.Empty<byte>();
             case RpcMessageType.Json:
                 // Read 4-byte length prefix in network byte order (htonl / ntohl equivalent)
                 byte[] lengthBuf = new byte[sizeof(int)];
@@ -188,6 +171,8 @@ public class PingClient : MonoBehaviour
                 return payloadBuf;
 
             default:
+                Debug.LogError($"Unhandled RPC message type: {msgType} ({(ushort)msgType})");
+                // TODO CFE-1: better cleanup (socket buffer, cancellation token) and resilience on error
                 throw new NotSupportedException($"Unhandled RPC message type: {msgType} ({(ushort)msgType})");
         }
     }
@@ -213,5 +198,9 @@ public class PingClient : MonoBehaviour
         _stream?.Close();
         _client?.Close();
         _cancelTokenSrc?.Dispose();
+
+        _stream = null;
+        _client = null;
+        _cancelTokenSrc = null;
     }
 }
