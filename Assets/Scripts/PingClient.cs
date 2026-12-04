@@ -27,6 +27,9 @@ public class PingClient : MonoBehaviour
 
     private readonly ConcurrentQueue<(RpcMessageType Type, byte[] Payload)> _incomingQueue = new();
 
+    private static readonly ConcurrentQueue<ServerTickResponse> _tickQueue = new();
+    public static ConcurrentQueue<ServerTickResponse> Queue => _tickQueue;
+
     async void Start()
     {
         _cancelTokenSrc = new CancellationTokenSource();
@@ -62,8 +65,8 @@ public class PingClient : MonoBehaviour
                 case RpcMessageType.Json:
                     string jsonText = Encoding.UTF8.GetString(msg.Payload);
                     JToken token = JToken.Parse(jsonText);
-                    // TODO CFE-2: switch case to handle
-                    // token.ToObject<MouseServer>();
+                    ServerTickResponse tickResponse = token.ToObject<ServerTickResponse>();
+                    _tickQueue.Enqueue(tickResponse);
                     Debug.Log($"Received JSON payload ({msg.Payload.Length} bytes): {jsonText}");
                     break;
                 default:
