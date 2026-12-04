@@ -52,7 +52,7 @@ public class PingClient : MonoBehaviour
                     Debug.Log("Received RPC response: Ping (1)");
                     break;
                 case RpcMessageType.StartSimulation:
-                    Debug.Log("TODO handle start sim response");
+                    Debug.Log("TODO CFE-3: handle start sim response");
                     break;
                 case RpcMessageType.IdSync:
                     int netClientId = BitConverter.ToInt32(msg.Payload, 0);
@@ -62,7 +62,7 @@ public class PingClient : MonoBehaviour
                 case RpcMessageType.Json:
                     string jsonText = Encoding.UTF8.GetString(msg.Payload);
                     JToken token = JToken.Parse(jsonText);
-                    // TODO switch case
+                    // TODO CFE-2: switch case to handle
                     // token.ToObject<MouseServer>();
                     Debug.Log($"Received JSON payload ({msg.Payload.Length} bytes): {jsonText}");
                     break;
