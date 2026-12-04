@@ -22,6 +22,9 @@ public class PingClient : MonoBehaviour
     private TcpClient _client;
     private NetworkStream _stream;
     private CancellationTokenSource _cancelTokenSrc;
+
+    private int _clientId = -1;
+
     private readonly ConcurrentQueue<(RpcMessageType Type, byte[] Payload)> _incomingQueue = new();
 
     async void Start()
@@ -52,7 +55,9 @@ public class PingClient : MonoBehaviour
                     Debug.Log("TODO handle start sim response");
                     break;
                 case RpcMessageType.IdSync:
-                    Debug.Log("TODO handle id sync response");
+                    int netClientId = BitConverter.ToInt32(msg.Payload, 0);
+                    _clientId = IPAddress.NetworkToHostOrder(netClientId);
+                    Debug.Log($"Received RPC message: {msg.Type}; _clientId={_clientId}");
                     break;
                 case RpcMessageType.Json:
                     string jsonText = Encoding.UTF8.GetString(msg.Payload);
