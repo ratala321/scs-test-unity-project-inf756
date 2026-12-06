@@ -6,6 +6,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -38,6 +39,7 @@ public class PingClient : MonoBehaviour
             await ConnectAsync(_cancelTokenSrc.Token);
             _ = Task.Run(() => ReceiveLoopAsync(_cancelTokenSrc.Token), _cancelTokenSrc.Token);
             await SendPingAsync(_cancelTokenSrc.Token);
+            await SendStartSimAsync("{\"mapId\":201,\"rulesetId\":101}", _cancelTokenSrc.Token);
         }
         catch (Exception ex)
         {
@@ -55,7 +57,14 @@ public class PingClient : MonoBehaviour
                     Debug.Log("Received RPC response: Ping (1)");
                     break;
                 case RpcMessageType.StartSimulation:
-                    Debug.Log("TODO CFE-3: handle start sim response");
+                    if (msg.Payload == null || msg.Payload.Length == 0)
+                    {
+                        Debug.LogWarning("Received StartSimulation response with empty payload.");
+                        break;
+                    }
+
+                    string jsonSimResponse = Encoding.UTF8.GetString(msg.Payload);
+                    Debug.Log($"Received StartSimulation JSON: {jsonSimResponse}");
                     break;
                 case RpcMessageType.IdSync:
                     int netClientId = BitConverter.ToInt32(msg.Payload, 0);
@@ -140,6 +149,33 @@ public class PingClient : MonoBehaviour
         await _stream.FlushAsync(ct);
     }
 
+    public async Task SendStartSimAsync(string jsonPayload = null, CancellationToken ct = default)
+    {
+        if (_stream == null || _client == null || !_client.Connected)
+            throw new InvalidOperationException("Not connected to server.");
+
+        byte[] jsonBytes = string.IsNullOrEmpty(jsonPayload)
+            ? Array.Empty<byte>()
+            : Encoding.UTF8.GetBytes(jsonPayload);
+
+        short netMsgType = IPAddress.HostToNetworkOrder((short)RpcMessageType.StartSimulation);
+        byte[] headerBytes = BitConverter.GetBytes(netMsgType);
+
+        int netJsonSize = IPAddress.HostToNetworkOrder(jsonBytes.Length);
+        byte[] sizeBytes = BitConverter.GetBytes(netJsonSize);
+
+        byte[] frame = new byte[headerBytes.Length + sizeBytes.Length + jsonBytes.Length];
+        Buffer.BlockCopy(headerBytes, 0, frame, 0, headerBytes.Length);
+        Buffer.BlockCopy(sizeBytes, 0, frame, headerBytes.Length, sizeBytes.Length);
+        if (jsonBytes.Length > 0)
+        {
+            Buffer.BlockCopy(jsonBytes, 0, frame, headerBytes.Length + sizeBytes.Length, jsonBytes.Length);
+        }
+
+        await _stream.WriteAsync(frame, 0, frame.Length, ct).ConfigureAwait(false);
+        await _stream.FlushAsync(ct).ConfigureAwait(false);
+    }
+
     private async Task<RpcMessageType> ReadMessageType(byte[] headerBuf, CancellationToken ct)
     {
         await ReadExactAsync(headerBuf, ct).ConfigureAwait(false);
@@ -161,7 +197,23 @@ public class PingClient : MonoBehaviour
             case RpcMessageType.Ping:
                 return Array.Empty<byte>();
             case RpcMessageType.StartSimulation:
-                return Array.Empty<byte>();
+                byte[] sizeBuffer = new byte[sizeof(int)];
+                await ReadExactAsync(sizeBuffer, ct).ConfigureAwait(false);
+
+                int jsonSize = BinaryPrimitives.ReadInt32BigEndian(sizeBuffer);
+                if (jsonSize < 0)
+                {
+                    throw new InvalidDataException($"Invalid negative JSON payload size: {jsonSize}");
+                }
+
+                if (jsonSize == 0)
+                {
+                    return Array.Empty<byte>();
+                }
+
+                byte[] jsonBuffer = new byte[jsonSize];
+                await ReadExactAsync(jsonBuffer, ct).ConfigureAwait(false);
+                return jsonBuffer;
             case RpcMessageType.Json:
                 // Read 4-byte length prefix in network byte order (htonl / ntohl equivalent)
                 byte[] lengthBuf = new byte[sizeof(int)];
