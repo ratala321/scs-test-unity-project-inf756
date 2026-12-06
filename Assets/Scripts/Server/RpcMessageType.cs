@@ -6,6 +6,6 @@ namespace Assets.Scripts.Server
         IdSync = 0,
         Ping = 1,
         StartSimulation = 2,
-        Json = 3,
+        SimulationResponse = 3,
     }
 }

@@ -7,6 +7,7 @@ namespace Assets.Scripts.Server
     [Serializable]
     public struct ServerTickResponse
     {
+        public int mapId;
         public MouseServer[] mice;
         public WorldObjectServer[] objects;
     }

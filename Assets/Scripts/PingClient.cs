@@ -63,22 +63,26 @@ public class PingClient : MonoBehaviour
                         break;
                     }
 
-                    string jsonSimResponse = Encoding.UTF8.GetString(msg.Payload);
-                    Debug.Log($"Received StartSimulation JSON: {jsonSimResponse}");
+                    string jsonStartSimResponse = Encoding.UTF8.GetString(msg.Payload);
+                    Debug.Log($"Received StartSimulation JSON: {jsonStartSimResponse}");
                     break;
                 case RpcMessageType.IdSync:
                     int netClientId = BitConverter.ToInt32(msg.Payload, 0);
                     _clientId = IPAddress.NetworkToHostOrder(netClientId);
                     Debug.Log($"Received RPC message: {msg.Type}; _clientId={_clientId}");
                     break;
-                case RpcMessageType.Json:
-                    string jsonText = Encoding.UTF8.GetString(msg.Payload);
-                    JToken token = JToken.Parse(jsonText);
+                case RpcMessageType.SimulationResponse:
+                    if (msg.Payload == null || msg.Payload.Length == 0)
+                    {
+                        Debug.LogWarning("Received SimulationResponse response with empty payload.");
+                        break;
+                    }
+
+                    string jsonSimResponse = Encoding.UTF8.GetString(msg.Payload);
+                    Debug.Log($"Received SimulationResponse JSON: {jsonSimResponse}");
+                    JToken token = JToken.Parse(jsonSimResponse);
                     ServerTickResponse tickResponse = token.ToObject<ServerTickResponse>();
                     _tickQueue.Enqueue(tickResponse);
-                    // TODO CFE-2: make a simple "listener", that tries to dequeue, and just debug.log the ServerTickResponse.
-                    //      The ServerTickResponse should come from the .cpp server
-                    Debug.Log($"Received JSON payload ({msg.Payload.Length} bytes): {jsonText}");
                     break;
                 default:
                     Debug.Log($"Received RPC message: {msg.Type} ({(ushort)msg.Type})");
@@ -214,7 +218,7 @@ public class PingClient : MonoBehaviour
                 byte[] jsonBuffer = new byte[jsonSize];
                 await ReadExactAsync(jsonBuffer, ct).ConfigureAwait(false);
                 return jsonBuffer;
-            case RpcMessageType.Json:
+            case RpcMessageType.SimulationResponse:
                 // Read 4-byte length prefix in network byte order (htonl / ntohl equivalent)
                 byte[] lengthBuf = new byte[sizeof(int)];
                 await ReadExactAsync(lengthBuf, ct).ConfigureAwait(false);
